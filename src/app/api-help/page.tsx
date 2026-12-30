@@ -12,7 +12,7 @@ const PROVIDERS = [
   },
   {
     name: '通义千问 Qwen',
-    note: '需要在阿里云 DashScope 后台开通 API 服务，并准备可用额度。',
+    note: '使用阿里云百炼按量付费 Key，保存后选择创建 Key 时的地域。请确认该 Key 有权调用默认模型。',
   },
   {
     name: 'Kimi',
@@ -25,11 +25,10 @@ const PROVIDERS = [
 ];
 
 const CHECKLIST = [
-  '检查 Key 是否复制完整，前后有没有多余空格。',
-  '确认服务商后台已经开通 API 服务，不只是注册了账号。',
-  '确认账户有余额，或者已经绑定支付方式并开通计费。',
-  '确认当前默认模型对你的账号可用。',
-  '如果还是失败，重新生成一个新的 API Key 再测试。',
+  '鉴权失败（401）时，检查 Key 是否完整有效。通义千问还需核对百炼地域和计费方案。',
+  '提示余额或额度不足时，检查服务商账户的可用额度与计费状态。',
+  '提示权限或模型不可用时，请核对当前地域的模型列表、Key 的模型权限和 IP 白名单。',
+  '遇到限流或超时，稍后再试。静态版只能直连服务商，网络受限时可使用带站内转发的版本。',
 ];
 
 export default function ApiHelpPage() {
@@ -71,11 +70,10 @@ export default function ApiHelpPage() {
           <section className="space-y-3">
             <h2 className="text-lg font-semibold text-gray-900">3. 为什么配置了 Key 还不能用</h2>
             <p className="text-sm text-gray-700 leading-7">
-              最常见的原因有 4 个：Key 填错、Key 已失效、账号没有余额或没开通计费、当前模型没有访问权限。
+              密钥有效时也可能调用失败。服务商还会检查地域、模型权限、账户额度和调用频率。
             </p>
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 leading-7">
-              最常见的是第三种：只创建了 Key，但账户没有余额。很多服务商的 API 是按调用计费的，
-              所以没有额度时，接口也会直接失败。
+              测试连接会实际调用一次默认模型，可能消耗少量额度。遇到错误请按页面提示排查。
             </div>
           </section>
 
@@ -126,8 +124,8 @@ export default function ApiHelpPage() {
           <section className="space-y-3">
             <h2 className="text-lg font-semibold text-gray-900">8. 安全提醒</h2>
             <p className="text-sm text-gray-700 leading-7">
-              不要把 API Key 发给别人，也不要把 API Key 提交到 Git 仓库里。当前 RebarViz 的设计是把 Key
-              保存在浏览器本地，不上传到服务器，但你仍然应该把它当成密码一样保管。
+              请勿分享 API Key 或将其提交到 Git 仓库。Key 保存在浏览器本地。测试和对话优先直连服务商，
+              直连受阻时，带服务端的版本可通过本站转发请求和密钥，应用不在服务端保存密钥。
             </p>
           </section>
 

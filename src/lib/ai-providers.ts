@@ -1,6 +1,6 @@
 /**
  * AI Provider configuration for 22G101 rebar learning assistant
- * All three providers use OpenAI-compatible API format
+ * Providers use the OpenAI-compatible Chat Completions format.
  */
 
 export interface AIProvider {
@@ -11,10 +11,24 @@ export interface AIProvider {
   models: string[];
   visionModel?: string; // model that supports image input
   envKey: string; // env variable name for API key
-  temperature?: number;  // provider-level override; some models only accept specific values
+  temperature?: number | null;  // null omits the field for models with fixed sampling
   extraParams?: Record<string, unknown>;  // merged into every API request payload
   authHeader?: 'bearer' | 'api-key';  // auth header style; default 'bearer' (Authorization: Bearer)
   maxTokensParam?: 'max_tokens' | 'max_completion_tokens';  // default 'max_tokens'
+}
+
+// Use a fixed list on both sides of the proxy. Never take an API URL from a client.
+export const QWEN_REGIONS = [
+  { id: 'cn-beijing', name: '北京', host: 'dashscope.aliyuncs.com' },
+  { id: 'ap-southeast-1', name: '新加坡', host: 'dashscope-intl.aliyuncs.com' },
+  { id: 'us-east-1', name: '美国（弗吉尼亚）', host: 'dashscope-us.aliyuncs.com' },
+  { id: 'cn-hongkong', name: '中国香港', host: 'cn-hongkong.dashscope.aliyuncs.com' },
+];
+
+export function qwenBaseUrl(regionId: string): string {
+  const region = QWEN_REGIONS.find(item => item.id === regionId);
+  if (!region) throw new Error('未知的百炼地域');
+  return `https://${region.host}/compatible-mode/v1`;
 }
 
 export const AI_PROVIDERS: AIProvider[] = [
@@ -29,22 +43,24 @@ export const AI_PROVIDERS: AIProvider[] = [
   {
     id: 'qwen',
     name: '通义千问 Qwen',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    defaultModel: 'qwen-plus',
-    models: ['qwen-turbo', 'qwen-plus', 'qwen-max', 'qwen-vl-plus'],
-    visionModel: 'qwen-vl-plus',
+    baseUrl: qwenBaseUrl(QWEN_REGIONS[0].id),
+    defaultModel: 'qwen3.8-flash',
+    models: ['qwen3.8-flash', 'qwen3.7-plus', 'qwen3.6-plus'],
+    visionModel: 'qwen3.8-flash',
+    extraParams: { enable_thinking: false },
     envKey: 'QWEN_API_KEY',
   },
   {
     id: 'kimi',
     name: 'Kimi (月之暗面)',
     baseUrl: 'https://api.moonshot.cn/v1',
-    defaultModel: 'kimi-k2.5',
-    models: ['kimi-k2.5', 'kimi-k2-0711-preview', 'moonshot-v1-128k', 'moonshot-v1-32k', 'moonshot-v1-8k'],
-    visionModel: 'kimi-k2.5',
+    defaultModel: 'kimi-k3.2-flash',
+    models: ['kimi-k3.2-flash', 'kimi-k3.1-pro', 'kimi-k3'],
+    visionModel: 'kimi-k3.2-flash',
     envKey: 'KIMI_API_KEY',
-    temperature: 1,  // kimi-k2.5 only accepts temperature=1
-    extraParams: { enable_thinking: false },  // thinking requires reasoning_content in tool-call history
+    temperature: null,
+    maxTokensParam: 'max_completion_tokens',
+    extraParams: { reasoning_effort: 'low' },
   },
   {
     id: 'openai',

@@ -103,7 +103,7 @@ export function ScanPage() {
   const router = useRouter();
 
   const visionProviders = AI_PROVIDERS.filter(p => p.visionModel && getApiKey(p.id));
-  // Prefer Kimi (kimi-k2.5) for scan — best vision quality for structural drawings
+  // Prefer the configured Kimi vision model for scans.
   const defaultProviderId = visionProviders.find(p => p.id === 'kimi')?.id
     || visionProviders[0]?.id
     || '';
@@ -175,8 +175,8 @@ export function ScanPage() {
       });
 
       if (!response.ok) {
-        const errText = await response.text().catch(() => '');
-        throw new Error(`识别失败 (${response.status})${errText ? ': ' + errText.slice(0, 200) : ''}`);
+        const data = await response.json().catch(() => null);
+        throw new Error(data?.error || `识别失败（HTTP ${response.status}）`);
       }
 
       const data = await response.json();
@@ -184,7 +184,7 @@ export function ScanPage() {
       const result = parseScanResult(rawContent);
 
       if (!result) {
-        throw new Error(`无法解析识别结果。请尝试换一个模型，或检查图纸清晰度。\n原始返回: ${rawContent.slice(0, 300)}`);
+        throw new Error('模型返回的识别结果不完整，请重试或切换识别模型。');
       }
 
       setScanResult(result);

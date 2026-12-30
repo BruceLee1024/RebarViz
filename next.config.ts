@@ -12,6 +12,7 @@ const staticExport = isProd && !isNetlify && !isVercel;
 
 const nextConfig: NextConfig = {
   ...(staticExport ? { output: 'export' } : {}),
+  env: { NEXT_PUBLIC_STATIC_EXPORT: String(staticExport) },
   basePath,
   assetPrefix: basePath,
   images: { unoptimized: true },

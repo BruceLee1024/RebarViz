@@ -1,10 +1,13 @@
 'use client';
 
 import Link from 'next/link';
-import { useState, useEffect } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Eye, EyeOff, Check, Trash2, ExternalLink, Loader2, Sparkles, Shield } from 'lucide-react';
-import { AI_PROVIDERS } from '@/lib/ai-providers';
-import { getApiKeys, setApiKey, clearApiKey, maskKey } from '@/lib/api-keys';
+import { AI_PROVIDERS, QWEN_REGIONS, type AIProvider } from '@/lib/ai-providers';
+import { hasChatProxy, testAIConnection, type ConnectionResult } from '@/lib/ai-fetch';
+import {
+  getApiKeys, setApiKey, clearApiKey, maskKey, getQwenRegion, setQwenRegion, getApiKeySnapshot, subscribeApiSettings,
+} from '@/lib/api-keys';
 import type { ApiKeyStore } from '@/lib/api-keys';
 
 const PROVIDER_META: Record<string, { color: string; bg: string; url: string; desc: string }> = {
@@ -15,15 +18,15 @@ const PROVIDER_META: Record<string, { color: string; bg: string; url: string; de
     desc: '高性价比推理模型，支持深度思考',
   },
   qwen: {
-    color: 'text-purple-700',
+    color: 'text-purple-300',
     bg: 'bg-purple-50',
-    url: 'https://dashscope.console.aliyun.com/apiKey',
-    desc: '阿里云通义千问，多模型可选',
+    url: 'https://bailian.console.aliyun.com/cn-beijing/settings/api-key',
+    desc: '阿里云百炼按量付费',
   },
   kimi: {
     color: 'text-emerald-700',
     bg: 'bg-emerald-50',
-    url: 'https://platform.moonshot.cn/console/api-keys',
+    url: 'https://platform.kimi.com/console/projects/api-keys',
     desc: '月之暗面 Kimi，长上下文支持',
   },
   openai: {
@@ -59,21 +62,23 @@ const PROVIDER_META: Record<string, { color: string; bg: string; url: string; de
 };
 
 export function SettingsPageClient() {
-  const [keys, setKeys] = useState<ApiKeyStore>({});
+  const keys = getApiKeys(useSyncExternalStore(subscribeApiSettings, getApiKeySnapshot, () => null));
+  const region = useSyncExternalStore(subscribeApiSettings, getQwenRegion, () => QWEN_REGIONS[0].id);
   const [editing, setEditing] = useState<string | null>(null);
   const [inputValue, setInputValue] = useState('');
   const [showKey, setShowKey] = useState<Record<string, boolean>>({});
-  const [testing, setTesting] = useState<string | null>(null);
-  const [testResult, setTestResult] = useState<Record<string, 'ok' | 'fail' | null>>({});
+  const [testResult, setTestResult] = useState<Record<string, ConnectionResult | 'testing' | null>>({});
 
-  useEffect(() => {
-    setKeys(getApiKeys());
-  }, []);
+  const changeRegion = (id: string) => {
+    setQwenRegion(id);
+    setTestResult(prev => ({ ...prev, qwen: null }));
+  };
 
   const handleSave = (providerId: string) => {
     if (inputValue.trim()) {
       setApiKey(providerId, inputValue.trim());
-      setKeys(prev => ({ ...prev, [providerId]: inputValue.trim() }));
+      setTestResult(prev => ({ ...prev, [providerId]: null }));
+      setShowKey(prev => ({ ...prev, [providerId]: false }));
     }
     setEditing(null);
     setInputValue('');
@@ -81,59 +86,14 @@ export function SettingsPageClient() {
 
   const handleDelete = (providerId: string) => {
     clearApiKey(providerId);
-    setKeys(prev => {
-      const next = { ...prev };
-      delete next[providerId as keyof ApiKeyStore];
-      return next;
-    });
+    setShowKey(prev => ({ ...prev, [providerId]: false }));
     setTestResult(prev => ({ ...prev, [providerId]: null }));
   };
 
-  const handleTest = async (providerId: string) => {
-    const key = keys[providerId as keyof ApiKeyStore];
-    if (!key) return;
-
-    setTesting(providerId);
-    setTestResult(prev => ({ ...prev, [providerId]: null }));
-
-    try {
-      const provider = AI_PROVIDERS.find(p => p.id === providerId);
-      if (!provider) throw new Error('Unknown provider');
-
-      const authHeaders: Record<string, string> = provider.authHeader === 'api-key'
-        ? { 'api-key': key }
-        : { 'Authorization': `Bearer ${key}` };
-      const payload: Record<string, unknown> = {
-        model: provider.defaultModel,
-        messages: [{ role: 'user', content: '你好，请用一句话回复' }],
-        stream: true,
-      };
-      payload[provider.maxTokensParam ?? 'max_tokens'] = 50;
-
-      const res = await fetch(`${provider.baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...authHeaders,
-        },
-        body: JSON.stringify(payload),
-      });
-
-      if (res.ok) {
-        const reader = res.body?.getReader();
-        if (reader) {
-          await reader.read();
-          reader.cancel();
-        }
-        setTestResult(prev => ({ ...prev, [providerId]: 'ok' }));
-      } else {
-        setTestResult(prev => ({ ...prev, [providerId]: 'fail' }));
-      }
-    } catch {
-      setTestResult(prev => ({ ...prev, [providerId]: 'fail' }));
-    } finally {
-      setTesting(null);
-    }
+  const handleTest = async (provider: AIProvider, key: string) => {
+    setTestResult(prev => ({ ...prev, [provider.id]: 'testing' }));
+    const result = await testAIConnection(provider, key);
+    setTestResult(prev => ({ ...prev, [provider.id]: result }));
   };
 
   const configuredCount = Object.values(keys).filter(Boolean).length;
@@ -172,7 +132,7 @@ export function SettingsPageClient() {
           <Shield className="w-4 h-4 text-amber-600 mt-0.5 shrink-0" />
           <div className="text-xs text-amber-700 space-y-1">
             <p className="font-medium">安全说明</p>
-            <p>API Key 仅保存在你的浏览器本地存储中，不会上传到任何服务器。调用时直接发送到对应的 AI 服务商接口。</p>
+            <p>API Key 保存在本机浏览器。测试和对话优先直连所选服务商。{hasChatProxy && '直连受阻时，本站会转发请求和密钥，不保存密钥。'}</p>
           </div>
         </div>
       </div>
@@ -180,8 +140,7 @@ export function SettingsPageClient() {
       <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 mb-6">
         <div className="text-xs text-rose-700 space-y-1">
           <p className="font-medium">计费提醒</p>
-          <p>如果测试连接失败，除了 Key 填写错误，另一个很常见的原因是服务商账户没有余额或没有开通 API 计费。</p>
-          <p>请到对应服务商官网完成充值 / 开通 billing，再回到这里测试。</p>
+          <p>每次测试会向默认模型发送一条简短请求，可能消耗少量额度。</p>
         </div>
       </div>
 
@@ -192,19 +151,19 @@ export function SettingsPageClient() {
           const isEditing = editing === provider.id;
           const isShow = showKey[provider.id];
           const result = testResult[provider.id];
-          const isTesting = testing === provider.id;
+          const isTesting = result === 'testing';
 
           return (
             <div key={provider.id} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
               <div className={`px-5 py-4 ${meta.bg} border-b border-gray-100`}>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <div>
                     <h3 className={`font-semibold ${meta.color}`}>{provider.name}</h3>
                     <p className="text-xs text-muted mt-0.5">{meta.desc}</p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
                     {key && !isEditing && (
-                      <span className="flex items-center gap-1 text-[11px] font-medium text-green-600 bg-green-50 px-2 py-0.5 rounded-full">
+                      <span className="flex items-center gap-1 text-[11px] font-medium text-green-700 bg-green-50 px-2 py-0.5 rounded-full">
                         <Check className="w-3 h-3" /> 已配置
                       </span>
                     )}
@@ -226,7 +185,8 @@ export function SettingsPageClient() {
                     <div>
                       <label className="text-xs text-muted mb-1 block">API Key</label>
                       <input
-                        type="text"
+                        type="password"
+                        autoComplete="off"
                         value={inputValue}
                         onChange={e => setInputValue(e.target.value)}
                         placeholder={`输入 ${provider.name} API Key`}
@@ -257,7 +217,7 @@ export function SettingsPageClient() {
                 ) : key ? (
                   <div className="space-y-3">
                     <div className="flex items-center gap-2">
-                      <code className="flex-1 text-sm font-mono text-gray-600 bg-gray-50 px-3 py-2 rounded-lg">
+                      <code className="min-w-0 break-all flex-1 text-sm font-mono text-gray-600 bg-gray-50 px-3 py-2 rounded-lg">
                         {isShow ? key : maskKey(key)}
                       </code>
                       <button
@@ -268,15 +228,31 @@ export function SettingsPageClient() {
                         {isShow ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {provider.id === 'qwen' && (
+                        <label className="flex w-full sm:w-auto items-center gap-2 text-xs text-muted">
+                          Key 地域
+                          <select
+                            value={region}
+                            disabled={isTesting}
+                            onChange={event => changeRegion(event.target.value)}
+                            className="flex-1 rounded-lg border border-gray-200 bg-white py-1 px-1.5 text-xs text-gray-700"
+                          >
+                            {QWEN_REGIONS.map(item => (
+                              <option key={item.id} value={item.id}>{item.name}</option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
                       <button
+                        disabled={isTesting}
                         onClick={() => { setEditing(provider.id); setInputValue(key); }}
                         className="px-3 py-1.5 bg-gray-100 text-gray-700 text-xs font-medium rounded-lg hover:bg-gray-200 transition-colors cursor-pointer"
                       >
                         修改
                       </button>
                       <button
-                        onClick={() => handleTest(provider.id)}
+                        onClick={() => handleTest(provider, key)}
                         disabled={isTesting}
                         className="px-3 py-1.5 bg-accent/10 text-accent text-xs font-medium rounded-lg hover:bg-accent/20 disabled:opacity-50 transition-colors cursor-pointer flex items-center gap-1"
                       >
@@ -284,19 +260,21 @@ export function SettingsPageClient() {
                         测试连接
                       </button>
                       <button
+                        disabled={isTesting}
                         onClick={() => handleDelete(provider.id)}
                         className="p-1.5 rounded-lg text-red-400 hover:bg-red-50 hover:text-red-600 transition-colors cursor-pointer"
                         title="删除"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
-                      {result === 'ok' && (
-                        <span className="text-xs text-green-600 flex items-center gap-1">
-                          <Check className="w-3 h-3" /> 连接成功
-                        </span>
-                      )}
-                      {result === 'fail' && (
-                        <span className="text-xs text-red-500">连接失败，请检查 Key</span>
+                      {result && result !== 'testing' && (
+                        result.ok ? (
+                          <span role="status" className="text-xs text-green-700 flex items-center gap-1">
+                            <Check className="w-3 h-3" /> 连接成功
+                          </span>
+                        ) : (
+                          <span role="alert" className="text-xs text-red-500 leading-5">{result.message}</span>
+                        )
                       )}
                     </div>
                   </div>
@@ -312,7 +290,8 @@ export function SettingsPageClient() {
                 {/* Models info */}
                 <div className="mt-3 pt-3 border-t border-gray-100">
                   <p className="text-[11px] text-muted">
-                    可用模型: {provider.models.join('、')}
+                    默认模型 <span className="inline-block">{provider.defaultModel}</span>
+                    <span className="block mt-1 sm:inline sm:ml-3 sm:mt-0">可选模型 {provider.models.filter(model => model !== provider.defaultModel).join('、')}</span>
                   </p>
                   <p className="text-[11px] text-muted mt-1">
                     充值 / 开通计费请前往：

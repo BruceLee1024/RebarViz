@@ -132,7 +132,7 @@ export function AISidebar({ componentType, currentParams, onApplyParams, context
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [providerId, setProviderId] = useState('deepseek');
-  const [model, setModel] = useState('');
+  const [selectedModel, setModel] = useState('');
   const [showProviderMenu, setShowProviderMenu] = useState(false);
   const [hasAnyKey, setHasAnyKey] = useState(false);
   const [applyResults, setApplyResults] = useState<Record<number, ApplyResult>>({});
@@ -173,10 +173,7 @@ export function AISidebar({ componentType, currentParams, onApplyParams, context
   currentParamsRef.current = currentParams;
 
   const provider = AI_PROVIDERS.find(p => p.id === providerId) || AI_PROVIDERS[0];
-
-  useEffect(() => {
-    setModel(provider.defaultModel);
-  }, [provider]);
+  const model = provider.models.includes(selectedModel) ? selectedModel : provider.defaultModel;
 
   useEffect(() => {
     const keys = getApiKeys();
@@ -268,8 +265,8 @@ export function AISidebar({ componentType, currentParams, onApplyParams, context
     });
 
     if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`${provider.name} 接口错误: ${res.status}${errText ? ' - ' + errText.slice(0, 100) : ''}`);
+      const data = await res.json().catch(() => null);
+      throw new Error(data?.error || `${effectiveProvider.name} 接口错误（HTTP ${res.status}）`);
     }
 
     const reader = res.body?.getReader();

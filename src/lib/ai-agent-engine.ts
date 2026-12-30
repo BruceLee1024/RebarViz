@@ -64,10 +64,17 @@ interface ToolCallChunk {
  */
 type AgentMsgPayload = {
   role: string;
-  content?: string | Array<{ type: string; text?: string; image_url?: { url: string } }>;
+  content?: string | null | Array<{ type: string; text?: string; image_url?: { url: string } }>;
   tool_calls?: ToolCallChunk[];
   tool_call_id?: string;
   name?: string;
+};
+
+type AssistantReply = {
+  role: 'assistant';
+  content: string | null;
+  tool_calls?: ToolCallChunk[];
+  reasoning_content?: string;
 };
 
 /** 判断 API 错误是否因为不支持 tools/function calling */
@@ -106,11 +113,7 @@ async function requestWithTools(
   messages: AgentMsgPayload[],
   signal: AbortSignal,
   round: number = 1,
-): Promise<{
-  content: string | null;
-  toolCalls: ToolCallChunk[] | null;
-  reasoningContent?: string;
-}> {
+): Promise<AssistantReply> {
   // Round 1: full prompt; Round 2+: condensed prompt to reduce context
   let systemContent: string;
   if (round <= 1) {
@@ -153,14 +156,11 @@ async function requestWithTools(
     }
 
     const data = await res.json();
-    const choice = data.choices?.[0];
-    if (!choice) throw new Error('AI 未返回有效回复');
+    const message = data.choices?.[0]?.message;
+    if (!message?.content && !message?.tool_calls?.length) throw new Error('AI 未返回有效回复');
 
-    return {
-      content: choice.message?.content || null,
-      toolCalls: choice.message?.tool_calls || null,
-      reasoningContent: choice.message?.reasoning_content || undefined,
-    };
+    // Kimi K3 requires the original assistant message during planning and tool calls.
+    return { ...message, role: 'assistant' };
   } catch (err) {
     if (timeoutCtrl.signal.aborted && !signal.aborted) {
       throw new Error(`AI 响应超时（${TOOL_REQUEST_TIMEOUT_MS / 1000}秒），请重试或简化请求`);
@@ -308,7 +308,7 @@ export async function runAgent(
   const toolCache = new Map<string, ToolResult>();
 
   // ─── Agent Planner: for complex requests, let AI plan before acting ───
-  let prefetchedResponse: { content: string | null; toolCalls: ToolCallChunk[] | null; reasoningContent?: string } | null = null;
+  let prefetchedResponse: AssistantReply | null = null;
   const lastUserMsg = compressedMessages[compressedMessages.length - 1];
   const lastUserText = typeof lastUserMsg?.content === 'string'
     ? lastUserMsg.content
@@ -333,7 +333,7 @@ export async function runAgent(
       );
 
       // If AI returned a plan (content without tool calls), use it as a planning step
-      if (planResponse.content && (!planResponse.toolCalls || planResponse.toolCalls.length === 0)) {
+      if (planResponse.content && (!planResponse.tool_calls || planResponse.tool_calls.length === 0)) {
         const planStep: AgentStep = {
           type: 'thinking',
           message: `📋 执行计划：${planResponse.content.slice(0, 200)}`,
@@ -342,9 +342,9 @@ export async function runAgent(
         steps.push(planStep);
         stateCallbacks.onStepAdded(planStep);
         // Inject the plan as context for subsequent tool calls
-        messages.push({ role: 'assistant', content: planResponse.content });
+        messages.push(planResponse);
         messages.push({ role: 'user', content: '好的，请按计划执行。' });
-      } else if (planResponse.toolCalls && planResponse.toolCalls.length > 0) {
+      } else if (planResponse.tool_calls && planResponse.tool_calls.length > 0) {
         // AI went straight to tool calls — store as prefetched response for the first loop iteration
         prefetchedResponse = planResponse;
       }
@@ -366,7 +366,7 @@ export async function runAgent(
       });
     }
 
-    let response: { content: string | null; toolCalls: ToolCallChunk[] | null; reasoningContent?: string };
+    let response: AssistantReply;
 
     // Use prefetched response from planner if available (avoids duplicate API call)
     if (prefetchedResponse) {
@@ -402,7 +402,7 @@ export async function runAgent(
     }
 
     // ─── 没有 tool_calls → 最终回复 ───
-    if (!response.toolCalls || response.toolCalls.length === 0) {
+    if (!response.tool_calls || response.tool_calls.length === 0) {
       const finalContent = response.content || '';
       stateCallbacks.onStreamUpdate(finalContent);
       tryApplyRebarJson(finalContent, config.componentType, callbacks, stateCallbacks);
@@ -410,23 +410,13 @@ export async function runAgent(
     }
 
     // ─── 有 tool_calls → 执行工具 ───
-    const assistantMsg: AgentMsgPayload = {
-      role: 'assistant',
-      content: response.content || undefined,
-      tool_calls: response.toolCalls,
-    };
-    // Kimi (and other thinking-enabled models) require reasoning_content to be
-    // replayed in the assistant message during multi-turn tool-call conversations.
-    if (response.reasoningContent) {
-      (assistantMsg as Record<string, unknown>).reasoning_content = response.reasoningContent;
-    }
-    messages.push(assistantMsg);
+    messages.push(response);
 
     let allToolsSucceeded = true;
     const executedToolResults: Array<{ name: string; result: ToolResult }> = [];
 
     // ─── Parse all tool call arguments first ───
-    const parsedCalls = response.toolCalls.map(tc => {
+    const parsedCalls = response.tool_calls.map(tc => {
       let args: Record<string, unknown>;
       try {
         args = JSON.parse(tc.function.arguments);

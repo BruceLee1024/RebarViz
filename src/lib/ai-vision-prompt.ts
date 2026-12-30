@@ -317,7 +317,12 @@ export function parseScanResult(raw: string): ScanResult | null {
       .replace(/\s*```$/i, '')
       .trim();
     const obj = JSON.parse(cleaned);
-    if (!obj.detectedType || !obj.params) return null;
+    if (!obj || !Object.prototype.hasOwnProperty.call(COMPONENT_LABELS, obj.detectedType)) return null;
+    if (!obj.params || typeof obj.params !== 'object' || Array.isArray(obj.params)) return null;
+    if (!Number.isFinite(obj.confidence) || obj.confidence < 0 || obj.confidence > 1) return null;
+    if (!Array.isArray(obj.uncertain) || !obj.uncertain.every((key: unknown) => typeof key === 'string')) return null;
+    if (typeof obj.summary !== 'string' || typeof obj.rawAnnotations !== 'string') return null;
+    if (obj.componentId != null && typeof obj.componentId !== 'string') return null;
     return obj as ScanResult;
   } catch {
     return null;

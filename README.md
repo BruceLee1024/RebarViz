@@ -60,13 +60,13 @@ npm run start    # 启动生产服务器
 
 ## AI 功能配置
 
-在应用的「设置」页面添加任意受支持服务商的 API Key。Key 默认仅保存在当前浏览器本地；部分服务商在浏览器直连受限时，请求会通过应用的 `/api/chat` 代理转发。
+在「设置」中添加服务商的 API Key。使用通义千问时，保存后选择与百炼按量付费 Key 一致的地域。Key 保存在当前浏览器。测试和对话优先直连服务商，直连受阻时，带服务端的版本可通过本站 `/api/chat` 转发请求和密钥。静态版仅支持直连。
 
 | 服务商 | API Key / 控制台 |
 | --- | --- |
 | DeepSeek | [platform.deepseek.com](https://platform.deepseek.com/api_keys) |
 | 通义千问 | [阿里云百炼](https://bailian.console.aliyun.com/) |
-| Kimi | [Moonshot 开放平台](https://platform.moonshot.cn/console/api-keys) |
+| Kimi | [Kimi API 开放平台](https://platform.kimi.com/console/projects/api-keys) |
 | OpenAI | [OpenAI API](https://platform.openai.com/api-keys) |
 | Xiaomi MiMo | [MiMo 开放平台](https://platform.xiaomimimo.com/) |
 
