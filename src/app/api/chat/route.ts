@@ -1,7 +1,10 @@
 import { AI_PROVIDERS, QWEN_REGIONS } from '../../../lib/ai-providers';
 import { requestProvider, type AIRequest } from '../../../lib/ai-request';
 
-export const runtime = 'edge';
+// Edge timed out before the Beijing endpoint sent headers. Keep the relay
+// near the providers without changing the user's selected DashScope region.
+export const runtime = 'nodejs';
+export const preferredRegion = 'hkg1';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
